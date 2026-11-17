@@ -1,0 +1,212 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+    tags-ignore: ['**']
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  commit-lint:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Проверить сообщения коммитов
+        run: |
+          fail=0
+          for sha in $(git rev-list --no-merges "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"); do
+            git log -1 --format=%B "$sha" > /tmp/msg.txt
+            if ! bash scripts/check-commit-msg.sh /tmp/msg.txt; then
+              echo "::error::Коммит $sha не соответствует Conventional Commits"
+              fail=1
+            fi
+          done
+          exit $fail
+
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: dfs
+          POSTGRES_USER: dfs
+          POSTGRES_PASSWORD: dfs
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dfs -d dfs"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      DB_URL: jdbc:postgresql://localhost:5432/dfs
+      DB_USER: dfs
+      DB_PASSWORD: dfs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Сборка, линтер и тесты
+        working-directory: coordinator
+        run: mvn -B verify
+      - name: Собрать отчёты
+        if: always()
+        run: |
+          mkdir -p reports/backend
+          cp -r coordinator/target/site/jacoco reports/backend/jacoco 2>/dev/null || true
+          cp coordinator/target/checkstyle-result.xml reports/backend/ 2>/dev/null || true
+          cp -r coordinator/target/surefire-reports reports/backend/ 2>/dev/null || true
+          cp -r coordinator/target/failsafe-reports reports/backend/ 2>/dev/null || true
+      - name: Сохранить отчёты
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-reports
+          path: reports/backend
+          if-no-files-found: ignore
+      - name: Сохранить артефакт сборки (jar)
+        uses: actions/upload-artifact@v4
+        with:
+          name: coordinator-jar
+          path: coordinator/target/coordinator.jar
+
+  storage-node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Сборка, линтер и тесты
+        working-directory: storage-node
+        run: mvn -B verify
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Установка зависимостей
+        run: npm install
+      - name: Линтер (ESLint)
+        run: npm run lint
+      - name: Отчёт линтера
+        if: always()
+        run: npx eslint . -f json -o eslint-report.json || true
+      - name: Тесты и покрытие
+        run: npm run test:coverage
+      - name: Сборка
+        run: npm run build
+      - name: Собрать отчёты
+        if: always()
+        working-directory: .
+        run: |
+          mkdir -p reports/frontend
+          cp frontend/eslint-report.json reports/frontend/ 2>/dev/null || true
+          cp -r frontend/coverage reports/frontend/coverage 2>/dev/null || true
+          cp -r frontend/test-results reports/frontend/test-results 2>/dev/null || true
+      - name: Сохранить отчёты
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-reports
+          path: reports/frontend
+          if-no-files-found: ignore
+      - name: Сохранить артефакт сборки (dist)
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+
+  metrics:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: backend-reports
+          path: reports/backend
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-reports
+          path: reports/frontend
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Цикломатическая сложность (Lizard)
+        run: |
+          pip install lizard
+          lizard coordinator/src/main frontend/src -l java -l javascript --csv > lizard.csv || true
+      - name: Собрать метрики
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python scripts/collect_metrics.py --label "main-${{ github.run_number }}" --backend reports/backend --frontend reports/frontend --lizard lizard.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics
+          path: metrics
+
+  deploy-test:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [backend, frontend, storage-node]
+    runs-on: ubuntu-latest
+    env:
+      JWT_SECRET: ci-test-secret-ci-test-secret-123456
+      FRONTEND_PORT: '8081'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Запуск тестовой среды
+        run: docker compose up -d --build
+      - name: Проверка работы
+        run: |
+          for i in $(seq 1 40); do
+            curl -fs http://localhost:8080/api/health && break
+            sleep 3
+          done
+          curl -fs http://localhost:8080/api/health
+          curl -fs http://localhost:8080/v3/api-docs > /dev/null
+          TOKEN=$(curl -fs -X POST http://localhost:8080/api/auth/register \
+            -H 'Content-Type: application/json' \
+            -d '{"email":"ci@example.com","password":"password123"}' | jq -r .token)
+          echo "hello distributed storage" > /tmp/sample.txt
+          ID=$(curl -fs -H "Authorization: Bearer $TOKEN" -F "file=@/tmp/sample.txt" \
+            http://localhost:8080/api/files | jq -r .id)
+          curl -fs -H "Authorization: Bearer $TOKEN" "http://localhost:8080/api/files/$ID/download" | cmp - /tmp/sample.txt
+          curl -fs http://localhost:8081/ > /dev/null
+      - name: Логи
+        if: always()
+        run: docker compose logs --tail=100
+      - name: Остановка
+        if: always()
+        run: docker compose down -v

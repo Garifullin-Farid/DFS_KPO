@@ -1,0 +1,97 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+  actions: read
+  pull-requests: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: dfs
+          POSTGRES_USER: dfs
+          POSTGRES_PASSWORD: dfs
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dfs -d dfs"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      DB_URL: jdbc:postgresql://localhost:5432/dfs
+      DB_USER: dfs
+      DB_PASSWORD: dfs
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Серверная часть (линтер, тесты, сборка)
+        working-directory: coordinator
+        run: mvn -B verify
+
+      - name: Узел хранения (линтер, тесты, сборка)
+        working-directory: storage-node
+        run: mvn -B verify
+
+      - name: Интерфейс (линтер, тесты, сборка)
+        working-directory: frontend
+        run: |
+          npm install
+          npm run lint
+          npx eslint . -f json -o eslint-report.json || true
+          npm run test:coverage
+          npm run build
+          zip -r ../frontend-dist.zip dist
+
+      - name: Собрать отчёты
+        run: |
+          mkdir -p reports/backend reports/frontend
+          cp -r coordinator/target/site/jacoco reports/backend/jacoco || true
+          cp coordinator/target/checkstyle-result.xml reports/backend/ || true
+          cp -r coordinator/target/surefire-reports reports/backend/ || true
+          cp -r coordinator/target/failsafe-reports reports/backend/ || true
+          cp frontend/eslint-report.json reports/frontend/ || true
+          cp -r frontend/coverage reports/frontend/coverage || true
+          cp -r frontend/test-results reports/frontend/test-results || true
+
+      - name: Метрики качества на момент релиза
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          pip install lizard
+          lizard coordinator/src/main frontend/src -l java -l javascript --csv > lizard.csv || true
+          python scripts/collect_metrics.py --label "${{ github.ref_name }}" --backend reports/backend --frontend reports/frontend --lizard lizard.csv
+
+      - name: Создать релиз
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          prerelease: ${{ startsWith(github.ref_name, 'v0.') }}
+          files: |
+            coordinator/target/coordinator.jar
+            storage-node/target/storage-node.jar
+            frontend-dist.zip
+            metrics/metrics-${{ github.ref_name }}.json
+            metrics/metrics-${{ github.ref_name }}.md
