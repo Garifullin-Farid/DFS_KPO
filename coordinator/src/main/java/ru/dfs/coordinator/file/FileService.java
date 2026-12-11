@@ -1,10 +1,23 @@
 package ru.dfs.coordinator.file;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.security.MessageDigest;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
+
 import ru.dfs.coordinator.chunk.Chunk;
 import ru.dfs.coordinator.chunk.ChunkReplica;
 import ru.dfs.coordinator.chunk.ChunkReplicaRepository;
@@ -19,18 +32,6 @@ import ru.dfs.coordinator.node.StorageNode;
 import ru.dfs.coordinator.node.StorageNodeRepository;
 import ru.dfs.coordinator.profile.QuotaService;
 import ru.dfs.coordinator.user.UserRepository;
-
-import java.io.IOException;
-import java.io.OutputStream;
-import java.security.MessageDigest;
-import java.time.ZoneOffset;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HexFormat;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 
 @Service
 public class FileService {
@@ -182,7 +183,8 @@ public class FileService {
         for (String address : ref.addresses()) {
             try {
                 byte[] data = client.getChunk(address, ref.chunkId());
-                if (Sha256.hex(data).equals(ref.sha256())) {
+                String actualHash = Sha256.hex(data);
+                if (actualHash.equals(ref.sha256())) {
                     return data;
                 }
                 LOG.warn("Контрольная сумма фрагмента {} на узле {} не совпала", ref.chunkId(), address);
