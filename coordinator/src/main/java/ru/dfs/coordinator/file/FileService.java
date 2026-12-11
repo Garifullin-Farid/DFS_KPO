@@ -219,10 +219,15 @@ public class FileService {
     }
 
     private static String cleanName(String original) {
-        String name = original == null ? "" : original.replace('\\', '_').replace('/', '_').trim();
-        if (name.isEmpty()) {
-            return "file";
-        }
+        String name = sanitizeName(original);
+        return name.isEmpty() ? "file" : limitLength(name);
+    }
+
+    private static String sanitizeName(String original) {
+        return original == null ? "" : original.replace('\\', '_').replace('/', '_').trim();
+    }
+
+    private static String limitLength(String name) {
         return name.length() > 255 ? name.substring(0, 255) : name;
     }
 }
