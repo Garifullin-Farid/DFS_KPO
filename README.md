@@ -27,7 +27,13 @@ cd storage-node && mvn verify
 cd frontend && npm install && npm run lint && npm run test:coverage
 ```
 
-Для интеграционных тестов нужна PostgreSQL (`DB_URL`, `DB_USER`, `DB_PASSWORD`).
+Сквозные тесты (нужна запущенная система, `docker compose up -d --build`):
+
+```bash
+cd e2e && npm install && npx playwright install chromium && npx playwright test
+```
+
+Для интеграционных тестов нужна PostgreSQL (`DB_URL`, `DB_USER`, `DB_PASSWORD`). Адрес для сквозных тестов задаётся переменной `E2E_BASE_URL` (по умолчанию http://localhost).
 
 ## API
 
