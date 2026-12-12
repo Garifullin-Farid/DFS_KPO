@@ -36,6 +36,10 @@ jobs:
 
   backend:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
     services:
       postgres:
         image: postgres:16-alpine
@@ -64,6 +68,14 @@ jobs:
       - name: Сборка, линтер и тесты
         working-directory: coordinator
         run: mvn -B verify
+      - name: Отчёт о тестах
+        if: always()
+        uses: EnricoMi/publish-unit-test-result-action@v2
+        with:
+          check_name: Результаты тестов (серверная часть)
+          files: |
+            coordinator/target/surefire-reports/*.xml
+            coordinator/target/failsafe-reports/*.xml
       - name: Собрать отчёты
         if: always()
         run: |
@@ -87,6 +99,10 @@ jobs:
 
   storage-node:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -97,9 +113,20 @@ jobs:
       - name: Сборка, линтер и тесты
         working-directory: storage-node
         run: mvn -B verify
+      - name: Отчёт о тестах
+        if: always()
+        uses: EnricoMi/publish-unit-test-result-action@v2
+        with:
+          check_name: Результаты тестов (узел хранения)
+          files: |
+            storage-node/target/surefire-reports/*.xml
 
   frontend:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
     defaults:
       run:
         working-directory: frontend
@@ -119,6 +146,13 @@ jobs:
         run: npm run test:coverage
       - name: Сборка
         run: npm run build
+      - name: Отчёт о тестах
+        if: always()
+        uses: EnricoMi/publish-unit-test-result-action@v2
+        with:
+          check_name: Результаты тестов (интерфейс)
+          files: |
+            frontend/test-results/junit.xml
       - name: Собрать отчёты
         if: always()
         working-directory: .
