@@ -48,6 +48,15 @@ public class ChunkController {
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM).body(data.get());
     }
 
+    @GetMapping("/chunks/{id}/checksum")
+    public ResponseEntity<String> checksum(@PathVariable long id) throws IOException {
+        Optional<String> sum = store.checksum(id);
+        if (sum.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+        return ResponseEntity.ok().contentType(MediaType.TEXT_PLAIN).body(sum.get());
+    }
+
     @DeleteMapping("/chunks/{id}")
     public ResponseEntity<Void> delete(@PathVariable long id) throws IOException {
         return store.delete(id) ? ResponseEntity.noContent().build() : ResponseEntity.notFound().build();
