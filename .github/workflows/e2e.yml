@@ -1,0 +1,70 @@
+name: E2E
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  checks: write
+  pull-requests: write
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      JWT_SECRET: ci-test-secret-ci-test-secret-123456
+      FRONTEND_PORT: '8081'
+      E2E_BASE_URL: http://localhost:8081
+    steps:
+      - uses: actions/checkout@v4
+      - name: Запуск системы
+        run: docker compose up -d --build
+      - name: Ожидание запуска
+        run: |
+          for i in $(seq 1 60); do
+            curl -fs http://localhost:8080/api/health && break
+            sleep 3
+          done
+          curl -fs http://localhost:8080/api/health
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Установка Playwright
+        working-directory: e2e
+        run: |
+          npm install
+          npx playwright install --with-deps chromium
+      - name: Сквозные тесты
+        working-directory: e2e
+        run: npx playwright test
+      - name: Отчёт о тестах
+        if: always()
+        uses: EnricoMi/publish-unit-test-result-action@v2
+        with:
+          check_name: Результаты сквозных тестов
+          files: e2e/results/junit.xml
+      - name: Сохранить отчёты
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+            e2e/results
+          if-no-files-found: ignore
+      - name: Логи системы
+        if: failure()
+        run: docker compose logs --tail=200
+      - name: Остановка
+        if: always()
+        run: docker compose down -v
