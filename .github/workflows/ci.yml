@@ -74,8 +74,8 @@ jobs:
         with:
           check_name: Результаты тестов (серверная часть)
           files: |
-            coordinator/target/surefire-reports/*.xml
-            coordinator/target/failsafe-reports/*.xml
+            coordinator/target/surefire-reports/TEST-*.xml
+            coordinator/target/failsafe-reports/TEST-*.xml
       - name: Собрать отчёты
         if: always()
         run: |
