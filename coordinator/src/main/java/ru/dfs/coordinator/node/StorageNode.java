@@ -50,6 +50,21 @@ public class StorageNode {
         this.createdAt = LocalDateTime.now(ZoneOffset.UTC);
     }
 
+    public void heartbeat(long capacityBytes, long usedBytes) {
+        this.capacityBytes = capacityBytes;
+        this.usedBytes = usedBytes;
+        this.status = NodeStatus.ONLINE;
+        this.lastHeartbeat = LocalDateTime.now(ZoneOffset.UTC);
+    }
+
+    public void markOffline() {
+        this.status = NodeStatus.OFFLINE;
+    }
+
+    public long freeBytes() {
+        return Math.max(0, capacityBytes - usedBytes);
+    }
+
     public Long getId() {
         return id;
     }

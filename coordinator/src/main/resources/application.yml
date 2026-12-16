@@ -32,6 +32,14 @@ storage:
   node-capacity-bytes: ${NODE_CAPACITY_BYTES:10737418240}
   chunk-size-bytes: ${CHUNK_SIZE_BYTES:4194304}
 
+cluster:
+  replication-factor: ${REPLICATION_FACTOR:2}
+  offline-after-seconds: ${OFFLINE_AFTER_SECONDS:30}
+  scheduling-enabled: true
+  monitor-interval-ms: 10000
+  recovery-interval-ms: 30000
+  integrity-interval-ms: 600000
+
 springdoc:
   swagger-ui:
     path: /swagger-ui.html

@@ -49,6 +49,10 @@ public class ChunkReplica {
         this.createdAt = LocalDateTime.now(ZoneOffset.UTC);
     }
 
+    public void markCorrupted() {
+        this.status = ReplicaStatus.CORRUPTED;
+    }
+
     public Long getId() {
         return id;
     }
