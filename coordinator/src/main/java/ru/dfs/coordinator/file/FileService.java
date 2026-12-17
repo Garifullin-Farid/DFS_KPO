@@ -1,5 +1,27 @@
 package ru.dfs.coordinator.file;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
+import ru.dfs.coordinator.chunk.Chunk;
+import ru.dfs.coordinator.chunk.ChunkReplica;
+import ru.dfs.coordinator.chunk.ChunkReplicaRepository;
+import ru.dfs.coordinator.chunk.ChunkRepository;
+import ru.dfs.coordinator.chunk.ReplicaStatus;
+import ru.dfs.coordinator.common.ApiException;
+import ru.dfs.coordinator.config.ClusterProperties;
+import ru.dfs.coordinator.config.StorageProperties;
+import ru.dfs.coordinator.node.NodeClient;
+import ru.dfs.coordinator.node.NodeException;
+import ru.dfs.coordinator.node.NodeSelector;
+import ru.dfs.coordinator.node.NodeStatus;
+import ru.dfs.coordinator.node.StorageNode;
+import ru.dfs.coordinator.node.StorageNodeRepository;
+import ru.dfs.coordinator.profile.QuotaService;
+import ru.dfs.coordinator.user.UserRepository;
+
 import java.io.IOException;
 import java.io.OutputStream;
 import java.security.MessageDigest;
@@ -11,27 +33,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
-
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.http.HttpStatus;
-import org.springframework.stereotype.Service;
-import org.springframework.web.multipart.MultipartFile;
-
-import ru.dfs.coordinator.chunk.Chunk;
-import ru.dfs.coordinator.chunk.ChunkReplica;
-import ru.dfs.coordinator.chunk.ChunkReplicaRepository;
-import ru.dfs.coordinator.chunk.ChunkRepository;
-import ru.dfs.coordinator.chunk.ReplicaStatus;
-import ru.dfs.coordinator.common.ApiException;
-import ru.dfs.coordinator.config.StorageProperties;
-import ru.dfs.coordinator.node.NodeClient;
-import ru.dfs.coordinator.node.NodeException;
-import ru.dfs.coordinator.node.NodeStatus;
-import ru.dfs.coordinator.node.StorageNode;
-import ru.dfs.coordinator.node.StorageNodeRepository;
-import ru.dfs.coordinator.profile.QuotaService;
-import ru.dfs.coordinator.user.UserRepository;
 
 @Service
 public class FileService {
@@ -46,11 +47,12 @@ public class FileService {
     private final QuotaService quotaService;
     private final NodeClient client;
     private final StorageProperties props;
+    private final ClusterProperties cluster;
     private final AtomicInteger counter = new AtomicInteger();
 
     public FileService(FileEntryRepository files, ChunkRepository chunks, ChunkReplicaRepository replicas,
                        StorageNodeRepository nodes, UserRepository users, QuotaService quotaService,
-                       NodeClient client, StorageProperties props) {
+                       NodeClient client, StorageProperties props, ClusterProperties cluster) {
         this.files = files;
         this.chunks = chunks;
         this.replicas = replicas;
@@ -59,6 +61,7 @@ public class FileService {
         this.quotaService = quotaService;
         this.client = client;
         this.props = props;
+        this.cluster = cluster;
     }
 
     public record ChunkRef(long chunkId, String sha256, List<String> addresses) {
@@ -99,10 +102,19 @@ public class FileService {
                 total += data.length;
                 String sha = Sha256.hex(data);
                 Chunk chunk = chunks.save(new Chunk(entry, index, data.length, sha));
-                StorageNode node = online.get(Math.floorMod(counter.getAndIncrement(), online.size()));
-                client.putChunk(node.getAddress(), chunk.getId(), data, sha);
-                replicas.save(new ChunkReplica(chunk, node));
-                placed.add(new Placed(chunk.getId(), node.getAddress()));
+                List<StorageNode> targets = NodeSelector.select(online, cluster.replicationFactor(), data.length,
+                        counter.getAndIncrement());
+                int saved = 0;
+                for (StorageNode node : targets) {
+                    if (putWithRetry(node.getAddress(), chunk.getId(), data, sha)) {
+                        replicas.save(new ChunkReplica(chunk, node));
+                        placed.add(new Placed(chunk.getId(), node.getAddress()));
+                        saved++;
+                    }
+                }
+                if (saved == 0) {
+                    throw new IOException("Не удалось записать фрагмент ни на один узел");
+                }
                 index++;
                 data = reader.next();
             }
@@ -117,22 +129,34 @@ public class FileService {
         return toResponse(entry);
     }
 
-    public List<FileResponse> list(long userId) {
-        return files.findByOwnerIdAndStatusOrderByCreatedAtDesc(userId, FileStatus.READY).stream()
-                .map(FileService::toResponse)
-                .toList();
+    public List<FileResponse> list(long userId, String query) {
+        List<FileEntry> found = query == null || query.isBlank()
+                ? files.findByOwnerIdAndStatusOrderByCreatedAtDesc(userId, FileStatus.READY)
+                : files.findByOwnerIdAndStatusAndNameContainingIgnoreCaseOrderByCreatedAtDesc(
+                        userId, FileStatus.READY, query.trim());
+        return found.stream().map(FileService::toResponse).toList();
     }
 
     public FileDetailsResponse details(long userId, long fileId) {
         FileEntry entry = findOwned(userId, fileId);
-        List<ChunkInfo> infos = new ArrayList<>();
+        Map<Long, List<String>> available = new HashMap<>();
         for (ChunkReplica r : replicas.findAllByFileId(fileId)) {
-            Chunk c = r.getChunk();
-            infos.add(new ChunkInfo(c.getChunkIndex(), c.getId(), c.getSizeBytes(), c.getSha256(),
-                    r.getNode().getAddress()));
+            if (r.getStatus() == ReplicaStatus.OK && r.getNode().getStatus() == NodeStatus.ONLINE) {
+                available.computeIfAbsent(r.getChunk().getId(), k -> new ArrayList<>())
+                        .add(r.getNode().getAddress());
+            }
         }
+        List<ChunkInfo> infos = new ArrayList<>();
+        int minCopies = Integer.MAX_VALUE;
+        for (Chunk c : chunks.findByFileIdOrderByChunkIndex(fileId)) {
+            List<String> addresses = available.getOrDefault(c.getId(), List.of());
+            minCopies = Math.min(minCopies, addresses.size());
+            infos.add(new ChunkInfo(c.getChunkIndex(), c.getId(), c.getSizeBytes(), c.getSha256(), addresses,
+                    addresses.size()));
+        }
+        String replication = infos.isEmpty() || minCopies >= cluster.replicationFactor() ? "OK" : "DEGRADED";
         return new FileDetailsResponse(entry.getId(), entry.getName(), entry.getSizeBytes(), entry.getSha256(),
-                entry.getCreatedAt().toInstant(ZoneOffset.UTC), infos);
+                entry.getCreatedAt().toInstant(ZoneOffset.UTC), replication, infos);
     }
 
     public DownloadPlan prepareDownload(long userId, long fileId) {
@@ -143,7 +167,7 @@ public class FileService {
         Map<Long, List<String>> addresses = new LinkedHashMap<>();
         Map<Long, String> hashes = new HashMap<>();
         for (ChunkReplica r : replicas.findAllByFileId(fileId)) {
-            if (r.getStatus() == ReplicaStatus.OK) {
+            if (r.getStatus() == ReplicaStatus.OK && r.getNode().getStatus() == NodeStatus.ONLINE) {
                 Chunk c = r.getChunk();
                 hashes.put(c.getId(), c.getSha256());
                 addresses.computeIfAbsent(c.getId(), k -> new ArrayList<>()).add(r.getNode().getAddress());
@@ -183,8 +207,7 @@ public class FileService {
         for (String address : ref.addresses()) {
             try {
                 byte[] data = client.getChunk(address, ref.chunkId());
-                String actualHash = Sha256.hex(data);
-                if (actualHash.equals(ref.sha256())) {
+                if (Sha256.hex(data).equals(ref.sha256())) {
                     return data;
                 }
                 LOG.warn("Контрольная сумма фрагмента {} на узле {} не совпала", ref.chunkId(), address);
@@ -193,6 +216,19 @@ public class FileService {
             }
         }
         throw new IOException("Фрагмент " + ref.chunkId() + " недоступен");
+    }
+
+    private boolean putWithRetry(String address, long chunkId, byte[] data, String sha256) {
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                client.putChunk(address, chunkId, data, sha256);
+                return true;
+            } catch (NodeException e) {
+                LOG.warn("Попытка {} записи фрагмента {} на узел {} не удалась: {}", attempt, chunkId, address,
+                        e.getMessage());
+            }
+        }
+        return false;
     }
 
     private void rollback(Long fileId, List<Placed> placed) {
@@ -221,15 +257,10 @@ public class FileService {
     }
 
     private static String cleanName(String original) {
-        String name = sanitizeName(original);
-        return name.isEmpty() ? "file" : limitLength(name);
-    }
-
-    private static String sanitizeName(String original) {
-        return original == null ? "" : original.replace('\\', '_').replace('/', '_').trim();
-    }
-
-    private static String limitLength(String name) {
+        String name = original == null ? "" : original.replace('\\', '_').replace('/', '_').trim();
+        if (name.isEmpty()) {
+            return "file";
+        }
         return name.length() > 255 ? name.substring(0, 255) : name;
     }
 }

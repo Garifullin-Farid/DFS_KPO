@@ -73,4 +73,14 @@ class ChunkStoreTest {
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
                 ChunkStore.sha256(bytes("abc")));
     }
+
+    @Test
+    void checksumIsCalculatedFromStoredData() throws IOException {
+        ChunkStore store = new ChunkStore(dir);
+        byte[] data = bytes("abc");
+        store.write(9, data, ChunkStore.sha256(data));
+
+        assertEquals(ChunkStore.sha256(data), store.checksum(9).orElseThrow());
+        assertTrue(store.checksum(10).isEmpty());
+    }
 }

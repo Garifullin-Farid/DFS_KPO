@@ -17,6 +17,8 @@ services:
     build: ./storage-node
     environment:
       NODE_SECRET: ${NODE_SECRET:-dev-node-secret}
+      NODE_ADDRESS: http://storage-node-1:8081
+      COORDINATOR_URL: http://coordinator:8080
     volumes:
       - node1data:/data
 
@@ -24,6 +26,8 @@ services:
     build: ./storage-node
     environment:
       NODE_SECRET: ${NODE_SECRET:-dev-node-secret}
+      NODE_ADDRESS: http://storage-node-2:8081
+      COORDINATOR_URL: http://coordinator:8080
     volumes:
       - node2data:/data
 
@@ -31,6 +35,8 @@ services:
     build: ./storage-node
     environment:
       NODE_SECRET: ${NODE_SECRET:-dev-node-secret}
+      NODE_ADDRESS: http://storage-node-3:8081
+      COORDINATOR_URL: http://coordinator:8080
     volumes:
       - node3data:/data
 

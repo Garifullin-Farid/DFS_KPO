@@ -9,6 +9,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Optional;
 
 @Component
 public class NodeClient {
@@ -25,7 +26,7 @@ public class NodeClient {
     }
 
     public void putChunk(String address, long chunkId, byte[] data, String sha256) {
-        HttpRequest request = builder(address, chunkId)
+        HttpRequest request = builder(address, "/chunks/" + chunkId)
                 .header("Content-Type", "application/octet-stream")
                 .header("X-Chunk-Sha256", sha256)
                 .PUT(HttpRequest.BodyPublishers.ofByteArray(data))
@@ -37,7 +38,7 @@ public class NodeClient {
     }
 
     public byte[] getChunk(String address, long chunkId) {
-        HttpRequest request = builder(address, chunkId).GET().build();
+        HttpRequest request = builder(address, "/chunks/" + chunkId).GET().build();
         HttpResponse<byte[]> response = send(request, HttpResponse.BodyHandlers.ofByteArray());
         if (response.statusCode() != 200) {
             throw new NodeException("Узел " + address + " вернул код " + response.statusCode());
@@ -46,15 +47,27 @@ public class NodeClient {
     }
 
     public void deleteChunk(String address, long chunkId) {
-        HttpRequest request = builder(address, chunkId).DELETE().build();
+        HttpRequest request = builder(address, "/chunks/" + chunkId).DELETE().build();
         HttpResponse<Void> response = send(request, HttpResponse.BodyHandlers.discarding());
         if (response.statusCode() / 100 != 2 && response.statusCode() != 404) {
             throw new NodeException("Узел " + address + " вернул код " + response.statusCode());
         }
     }
 
-    private HttpRequest.Builder builder(String address, long chunkId) {
-        return HttpRequest.newBuilder(URI.create(address + "/chunks/" + chunkId))
+    public Optional<String> checksum(String address, long chunkId) {
+        HttpRequest request = builder(address, "/chunks/" + chunkId + "/checksum").GET().build();
+        HttpResponse<String> response = send(request, HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() == 404) {
+            return Optional.empty();
+        }
+        if (response.statusCode() != 200) {
+            throw new NodeException("Узел " + address + " вернул код " + response.statusCode());
+        }
+        return Optional.of(response.body().trim());
+    }
+
+    private HttpRequest.Builder builder(String address, String path) {
+        return HttpRequest.newBuilder(URI.create(address + path))
                 .timeout(Duration.ofSeconds(60))
                 .header(SECRET_HEADER, secret);
     }

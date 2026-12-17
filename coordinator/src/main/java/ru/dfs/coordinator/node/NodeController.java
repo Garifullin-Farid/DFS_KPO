@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import ru.dfs.coordinator.chunk.ChunkReplicaRepository;
 
+import java.time.ZoneOffset;
 import java.util.List;
 
 @Tag(name = "Узлы хранения")
@@ -22,12 +23,13 @@ public class NodeController {
         this.replicas = replicas;
     }
 
-    @Operation(summary = "Список узлов хранения и число фрагментов на каждом")
+    @Operation(summary = "Список узлов хранения: состояние, занятое место, число фрагментов")
     @GetMapping
     public List<NodeResponse> list() {
         return nodes.findAll().stream()
-                .map(n -> new NodeResponse(n.getId(), n.getAddress(), n.getStatus(),
-                        n.getCapacityBytes(), replicas.countByNodeId(n.getId())))
+                .map(n -> new NodeResponse(n.getId(), n.getAddress(), n.getStatus(), n.getCapacityBytes(),
+                        n.getUsedBytes(), replicas.countByNodeId(n.getId()),
+                        n.getLastHeartbeat() == null ? null : n.getLastHeartbeat().toInstant(ZoneOffset.UTC)))
                 .toList();
     }
 }

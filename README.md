@@ -6,6 +6,7 @@
 
 - `coordinator` — сервис-координатор (Java 21, Spring Boot, PostgreSQL, Flyway)
 - `storage-node` — узел хранения фрагментов (Java 21, Spring Boot)
+- `e2e` — сквозные тесты (Playwright)
 - `frontend` — веб-интерфейс (React, Vite)
 - `docker-compose.yml` — запуск системы целиком
 
@@ -17,6 +18,10 @@ docker compose up --build
 ```
 
 Интерфейс: http://localhost (порт задаётся `FRONTEND_PORT`), Swagger UI: http://localhost:8080/swagger-ui.html.
+
+## Репликация
+
+Каждый фрагмент хранится в нескольких копиях (`REPLICATION_FACTOR`, по умолчанию 2). Узлы шлют сигнал жизни каждые 10 секунд; узел без сигнала более 30 секунд считается недоступным, недостающие копии создаются автоматически, контрольные суммы копий проверяются по расписанию.
 
 ## Разработка
 
@@ -43,11 +48,15 @@ cd e2e && npm install && npx playwright install chromium && npx playwright test
 | POST | `/api/auth/login` | вход |
 | GET | `/api/profile` | профиль и квота |
 | POST | `/api/files` | загрузка файла |
-| GET | `/api/files` | список файлов |
+| GET | `/api/files?query=` | список файлов, поиск по части имени |
 | GET | `/api/files/{id}` | фрагменты файла и узлы |
 | GET | `/api/files/{id}/download` | скачивание |
 | DELETE | `/api/files/{id}` | удаление |
 | GET | `/api/nodes` | узлы хранения |
+| GET | `/api/cluster` | состояние кластера |
+| POST | `/api/cluster/recover` | восстановление недостающих копий |
+| POST | `/api/cluster/verify` | проверка целостности копий |
+| POST | `/api/internal/nodes/heartbeat` | сигнал жизни узла (по секрету) |
 | GET | `/api/health` | проверка работы |
 
 История изменений: [CHANGELOG.md](CHANGELOG.md).

@@ -51,6 +51,10 @@ public class ChunkStore {
         return Optional.of(Files.readAllBytes(path));
     }
 
+    public Optional<String> checksum(long id) throws IOException {
+        return read(id).map(ChunkStore::sha256);
+    }
+
     public boolean delete(long id) throws IOException {
         return Files.deleteIfExists(file(id));
     }

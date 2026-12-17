@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -43,10 +44,11 @@ public class FileController {
         return fileService.upload(user.id(), file);
     }
 
-    @Operation(summary = "Список файлов пользователя")
+    @Operation(summary = "Список файлов пользователя; параметр query ищет по части имени")
     @GetMapping
-    public List<FileResponse> list(@Parameter(hidden = true) @AuthenticationPrincipal AuthUser user) {
-        return fileService.list(user.id());
+    public List<FileResponse> list(@RequestParam(required = false) String query,
+                                   @Parameter(hidden = true) @AuthenticationPrincipal AuthUser user) {
+        return fileService.list(user.id(), query);
     }
 
     @Operation(summary = "Сведения о файле: фрагменты и узлы, на которых они лежат")

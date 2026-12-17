@@ -9,3 +9,5 @@ node:
   data-dir: ${NODE_DATA_DIR:./data}
   secret: ${NODE_SECRET:dev-node-secret}
   capacity-bytes: ${NODE_CAPACITY_BYTES:10737418240}
+  address: ${NODE_ADDRESS:http://localhost:8081}
+  coordinator-url: ${COORDINATOR_URL:}
