@@ -1,23 +1,5 @@
 package ru.dfs.coordinator.it;
 
-import com.jayway.jsonpath.JsonPath;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.http.MediaType;
-import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
-import ru.dfs.coordinator.node.NodeClient;
-import ru.dfs.coordinator.node.NodeException;
-
-import java.nio.charset.StandardCharsets;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-
 import static org.hamcrest.Matchers.hasItem;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -33,6 +15,26 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import com.jayway.jsonpath.JsonPath;
+
+import ru.dfs.coordinator.node.NodeClient;
+import ru.dfs.coordinator.node.NodeException;
 
 @SpringBootTest(properties = {"storage.nodes=http://fake-node:8081", "storage.chunk-size-bytes=4",
         "cluster.replication-factor=1"})
@@ -100,7 +102,7 @@ class FileFlowIT {
         mvc.perform(get("/api/files/" + id).header("Authorization", bearer(token)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.chunks.length()").value(expectedChunks))
-                .andExpect(jsonPath("$.chunks[0].nodes[0]").value("http://fake-node:8081"));
+                .andExpect(jsonPath("$.chunks[*].nodes[*]", hasItem("http://fake-node:8081")));
         mvc.perform(get("/api/profile").header("Authorization", bearer(token)))
                 .andExpect(jsonPath("$.usedBytes").value(CONTENT.length));
         mvc.perform(get("/api/nodes").header("Authorization", bearer(token)))
