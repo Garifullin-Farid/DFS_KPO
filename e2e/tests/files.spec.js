@@ -13,7 +13,7 @@ async function uploadFile(page, name, buffer) {
   await expect(page.getByRole('cell', { name, exact: true })).toBeVisible({ timeout: 30000 });
 }
 
-test('файл делится на фрагменты, раскладывается по узлам, скачивается и удаляется', async ({ page }) => {
+test('файл делится на фрагменты, копируется на два узла, скачивается и удаляется', async ({ page }) => {
   const content = Buffer.alloc(9 * 1024 * 1024, 'x');
   await openFiles(page);
 
@@ -21,9 +21,16 @@ test('файл делится на фрагменты, раскладывает�
 
   await page.getByRole('button', { name: 'Фрагменты' }).click();
   await expect(page.getByRole('heading', { name: 'big.bin: фрагменты (3)' })).toBeVisible();
-  const nodes = await page.getByRole('table').nth(1).locator('tbody tr td:nth-child(3)').allTextContents();
-  expect(nodes).toHaveLength(3);
-  expect(new Set(nodes).size).toBe(3);
+  const rows = page.getByRole('table').nth(1).locator('tbody tr');
+  await expect(rows).toHaveCount(3);
+  const copies = await rows.locator('td:nth-child(3)').allTextContents();
+  expect(copies).toEqual(['2', '2', '2']);
+  const nodeCells = await rows.locator('td:nth-child(4)').allTextContents();
+  for (const cell of nodeCells) {
+    const names = cell.split(', ');
+    expect(names).toHaveLength(2);
+    expect(new Set(names).size).toBe(2);
+  }
 
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -62,4 +69,25 @@ test('страница узлов показывает три узла хран�
   await expect(page.locator('tbody tr')).toHaveCount(3);
   await expect(page.getByText('storage-node-1:8081')).toBeVisible();
   await expect(page.getByText('storage-node-3:8081')).toBeVisible();
+});
+
+test('поиск находит файл по части имени', async ({ page }) => {
+  await openFiles(page);
+  await uploadFile(page, 'quarterly-report.txt', Buffer.from('report'));
+  await uploadFile(page, 'photo.png', Buffer.from('image'));
+
+  await page.getByLabel('Поиск по имени').fill('REPORT');
+  await page.getByRole('button', { name: 'Найти' }).click();
+
+  await expect(page.getByRole('cell', { name: 'quarterly-report.txt' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'photo.png' })).toHaveCount(0);
+});
+
+test('страница узлов показывает состояние кластера', async ({ page }) => {
+  await register(page, uniqueEmail());
+
+  await page.getByRole('link', { name: 'Узлы' }).click();
+
+  await expect(page.getByText(/Узлов доступно: 3 из 3/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Проверить целостность' })).toBeVisible();
 });

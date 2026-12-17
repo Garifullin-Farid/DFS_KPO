@@ -60,7 +60,9 @@ describe('страница файлов', () => {
         body: {
           ...file,
           sha256: 'abc',
-          chunks: [{ index: 0, chunkId: 5, sizeBytes: 2048, sha256: 'a'.repeat(64), node: 'http://storage-node-1:8081' }],
+          replication: 'OK',
+          chunks: [{ index: 0, chunkId: 5, sizeBytes: 2048, sha256: 'a'.repeat(64), copies: 2,
+            nodes: ['http://storage-node-1:8081', 'http://storage-node-2:8081'] }],
         },
       },
     });
@@ -71,7 +73,8 @@ describe('страница файлов', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Фрагменты' }));
 
     expect(await screen.findByText('a.txt: фрагменты (1)')).toBeInTheDocument();
-    expect(screen.getByText('storage-node-1:8081')).toBeInTheDocument();
+    expect(screen.getByText('storage-node-1:8081, storage-node-2:8081')).toBeInTheDocument();
+    expect(screen.getByText('Копий достаточно')).toBeInTheDocument();
   });
 
   it('удаляет файл после подтверждения', async () => {
@@ -113,5 +116,75 @@ describe('страница файлов', () => {
     const post = fetchMock.mock.calls.find(([, options]) => options && options.method === 'POST');
     expect(post[0]).toBe('/api/files');
     expect(post[1].body).toBeInstanceOf(FormData);
+  });
+});
+
+describe('поиск файлов', () => {
+  it('отправляет запрос с текстом поиска', async () => {
+    setToken('tkn');
+    const fetchMock = stubApi({
+      'GET /api/files': { body: [] },
+      'GET /api/files?query=report': { body: [] },
+    });
+    renderApp('/files');
+    await screen.findByText('Файлов пока нет.');
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText('Поиск по имени'), 'report');
+    await user.click(screen.getByRole('button', { name: 'Найти' }));
+
+    expect(await screen.findByText('Ничего не найдено.')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith('/api/files?query=report', expect.anything());
+  });
+});
+
+describe('страница узлов', () => {
+  const nodes = [
+    { id: 1, address: 'http://storage-node-1:8081', status: 'ONLINE', capacityBytes: 1073741824, usedBytes: 0,
+      chunkCount: 3, lastHeartbeat: '2026-12-01T10:00:00Z' },
+    { id: 2, address: 'http://storage-node-2:8081', status: 'OFFLINE', capacityBytes: 1073741824, usedBytes: 0,
+      chunkCount: 1, lastHeartbeat: null },
+  ];
+  const cluster = { nodesTotal: 2, nodesOnline: 1, chunks: 4, underReplicated: 1, replicationFactor: 2 };
+
+  it('показывает состояние узлов и кластера', async () => {
+    setToken('tkn');
+    stubApi({ 'GET /api/nodes': { body: nodes }, 'GET /api/cluster': { body: cluster } });
+    renderApp('/nodes');
+
+    expect(await screen.findByText('storage-node-1:8081')).toBeInTheDocument();
+    expect(screen.getByText('доступен')).toBeInTheDocument();
+    expect(screen.getByText('недоступен')).toBeInTheDocument();
+    expect(screen.getByText(/Узлов доступно: 1 из 2/)).toBeInTheDocument();
+  });
+
+  it('запускает восстановление копий', async () => {
+    setToken('tkn');
+    stubApi({
+      'GET /api/nodes': { body: nodes },
+      'GET /api/cluster': { body: cluster },
+      'POST /api/cluster/recover': { body: { copiesCreated: 2 } },
+    });
+    renderApp('/nodes');
+    await screen.findByText('storage-node-1:8081');
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Восстановить копии' }));
+
+    expect(await screen.findByText('Создано копий: 2')).toBeInTheDocument();
+  });
+
+  it('запускает проверку целостности', async () => {
+    setToken('tkn');
+    stubApi({
+      'GET /api/nodes': { body: nodes },
+      'GET /api/cluster': { body: cluster },
+      'POST /api/cluster/verify': { body: { checked: 4, corrupted: 1 } },
+    });
+    renderApp('/nodes');
+    await screen.findByText('storage-node-1:8081');
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Проверить целостность' }));
+
+    expect(await screen.findByText('Проверено копий: 4, повреждено: 1')).toBeInTheDocument();
   });
 });
