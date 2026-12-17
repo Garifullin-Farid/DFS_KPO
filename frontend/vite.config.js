@@ -19,6 +19,7 @@ export default defineConfig({
       include: ['src/**/*.{js,jsx}'],
       exclude: ['src/**/*.test.{js,jsx}', 'src/test-*.{js,jsx}', 'src/main.jsx'],
       reporter: ['text', 'json-summary', 'lcov'],
+      thresholds: { lines: 60, statements: 60 },
     },
   },
 });
