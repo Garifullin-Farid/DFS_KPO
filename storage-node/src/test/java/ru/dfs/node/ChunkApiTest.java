@@ -69,6 +69,8 @@ class ChunkApiTest {
                 .andReturn();
         assertArrayEquals(data, result.getResponse().getContentAsByteArray());
 
+        mvc.perform(get("/chunks/101/checksum").header("X-Node-Secret", SECRET))
+                .andExpect(status().isOk());
         mvc.perform(delete("/chunks/101").header("X-Node-Secret", SECRET)).andExpect(status().isNoContent());
         mvc.perform(get("/chunks/101").header("X-Node-Secret", SECRET)).andExpect(status().isNotFound());
         mvc.perform(delete("/chunks/101").header("X-Node-Secret", SECRET)).andExpect(status().isNotFound());
@@ -81,6 +83,12 @@ class ChunkApiTest {
                         .contentType(MediaType.APPLICATION_OCTET_STREAM).content(bytes("data")))
                 .andExpect(status().isBadRequest());
         mvc.perform(get("/chunks/102").header("X-Node-Secret", SECRET)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void checksumOfUnknownChunkIsNotFound() throws Exception {
+        mvc.perform(get("/chunks/999/checksum").header("X-Node-Secret", SECRET))
+                .andExpect(status().isNotFound());
     }
 
     @Test

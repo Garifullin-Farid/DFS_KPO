@@ -15,6 +15,7 @@ import ru.dfs.coordinator.chunk.ChunkReplica;
 import ru.dfs.coordinator.chunk.ChunkReplicaRepository;
 import ru.dfs.coordinator.chunk.ChunkRepository;
 import ru.dfs.coordinator.common.ApiException;
+import ru.dfs.coordinator.config.ClusterProperties;
 import ru.dfs.coordinator.config.StorageProperties;
 import ru.dfs.coordinator.node.NodeClient;
 import ru.dfs.coordinator.node.NodeException;
@@ -69,8 +70,7 @@ class FileServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new FileService(files, chunks, replicas, nodes, users, quotaService, client,
-                new StorageProperties("", "secret", 1000, 4));
+        service = serviceWith(1);
         when(files.save(any(FileEntry.class))).thenAnswer(inv -> inv.getArgument(0));
         when(chunks.save(any(Chunk.class))).thenAnswer(inv -> {
             Chunk chunk = inv.getArgument(0);
@@ -79,6 +79,11 @@ class FileServiceTest {
         });
         when(quotaService.tryReserve(anyLong(), anyLong())).thenReturn(true);
         when(nodes.findByStatus(NodeStatus.ONLINE)).thenReturn(List.of(node("http://n1"), node("http://n2")));
+    }
+
+    private FileService serviceWith(int replicationFactor) {
+        return new FileService(files, chunks, replicas, nodes, users, quotaService, client,
+                new StorageProperties("", "secret", 1000, 4), new ClusterProperties(replicationFactor, 30));
     }
 
     private static StorageNode node(String address) {
@@ -260,5 +265,123 @@ class FileServiceTest {
 
         verify(files).delete(entry);
         verify(quotaService).release(1L, 4L);
+    }
+
+    @Test
+    void replicationFactorTwoWritesEveryChunkToBothNodes() {
+        service = serviceWith(2);
+
+        service.upload(1L, upload("data.bin", 10));
+
+        verify(client, times(3)).putChunk(eq("http://n1"), anyLong(), any(byte[].class), anyString());
+        verify(client, times(3)).putChunk(eq("http://n2"), anyLong(), any(byte[].class), anyString());
+        verify(replicas, times(6)).save(any(ChunkReplica.class));
+    }
+
+    @Test
+    void uploadSucceedsWithSingleCopyWhenOneNodeFails() {
+        service = serviceWith(2);
+        doThrow(new NodeException("узел недоступен"))
+                .when(client).putChunk(eq("http://n2"), anyLong(), any(byte[].class), anyString());
+
+        FileResponse response = service.upload(1L, upload("data.bin", 10));
+
+        assertEquals(10, response.sizeBytes());
+        verify(replicas, times(3)).save(any(ChunkReplica.class));
+    }
+
+    @Test
+    void failedWriteIsRetriedOnce() {
+        doThrow(new NodeException("сбой")).doNothing()
+                .when(client).putChunk(anyString(), anyLong(), any(byte[].class), anyString());
+
+        FileResponse response = service.upload(1L, upload("small.bin", 3));
+
+        assertEquals(3, response.sizeBytes());
+        verify(client, times(2)).putChunk(anyString(), anyLong(), any(byte[].class), anyString());
+    }
+
+    @Test
+    void uploadFailsWhenNoNodeHasFreeSpace() {
+        StorageNode full = node("http://full");
+        full.heartbeat(1000, 1000);
+        when(nodes.findByStatus(NodeStatus.ONLINE)).thenReturn(List.of(full));
+
+        ApiException error = assertThrows(ApiException.class, () -> service.upload(1L, upload("data.bin", 10)));
+
+        assertEquals(HttpStatus.BAD_GATEWAY, error.getStatus());
+        verify(quotaService).release(1L, 10);
+    }
+
+    @Test
+    void listWithoutQueryReturnsAllReadyFiles() {
+        FileEntry entry = new FileEntry(null, "a.txt");
+        entry.markReady(1, "h");
+        when(files.findByOwnerIdAndStatusOrderByCreatedAtDesc(1L, FileStatus.READY)).thenReturn(List.of(entry));
+
+        assertEquals(1, service.list(1L, null).size());
+        assertEquals(1, service.list(1L, "  ").size());
+    }
+
+    @Test
+    void listWithQuerySearchesByName() {
+        FileEntry entry = new FileEntry(null, "Report.pdf");
+        entry.markReady(1, "h");
+        when(files.findByOwnerIdAndStatusAndNameContainingIgnoreCaseOrderByCreatedAtDesc(1L, FileStatus.READY, "rep"))
+                .thenReturn(List.of(entry));
+
+        List<FileResponse> found = service.list(1L, " rep ");
+
+        assertEquals(1, found.size());
+        assertEquals("Report.pdf", found.get(0).name());
+    }
+
+    @Test
+    void detailsShowCopiesAndDegradedReplication() {
+        service = serviceWith(2);
+        readyEntry(8);
+        Chunk first = chunk(1, 0, "h1");
+        Chunk second = chunk(2, 1, "h2");
+        StorageNode n1 = node("http://n1");
+        StorageNode n2 = node("http://n2");
+        when(chunks.findByFileIdOrderByChunkIndex(5L)).thenReturn(List.of(first, second));
+        when(replicas.findAllByFileId(5L)).thenReturn(List.of(
+                new ChunkReplica(first, n1), new ChunkReplica(first, n2), new ChunkReplica(second, n1)));
+
+        FileDetailsResponse details = service.details(1L, 5L);
+
+        assertEquals("DEGRADED", details.replication());
+        assertEquals(2, details.chunks().get(0).copies());
+        assertEquals(1, details.chunks().get(1).copies());
+    }
+
+    @Test
+    void detailsIgnoreCopiesOnOfflineNodes() {
+        readyEntry(4);
+        Chunk first = chunk(1, 0, "h1");
+        StorageNode offline = node("http://off");
+        offline.markOffline();
+        when(chunks.findByFileIdOrderByChunkIndex(5L)).thenReturn(List.of(first));
+        when(replicas.findAllByFileId(5L)).thenReturn(List.of(new ChunkReplica(first, offline)));
+
+        FileDetailsResponse details = service.details(1L, 5L);
+
+        assertEquals(0, details.chunks().get(0).copies());
+        assertEquals("DEGRADED", details.replication());
+    }
+
+    @Test
+    void downloadSkipsCopiesOnOfflineNodes() {
+        readyEntry(4);
+        StorageNode offline = node("http://off");
+        offline.markOffline();
+        Chunk first = chunk(1, 0, "h1");
+        when(replicas.findAllByFileId(5L)).thenReturn(List.of(
+                new ChunkReplica(first, offline), new ChunkReplica(first, node("http://n1"))));
+        when(chunks.countByFileId(5L)).thenReturn(1L);
+
+        FileService.DownloadPlan plan = service.prepareDownload(1L, 5L);
+
+        assertEquals(List.of("http://n1"), plan.chunks().get(0).addresses());
     }
 }

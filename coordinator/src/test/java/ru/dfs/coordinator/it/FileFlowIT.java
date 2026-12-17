@@ -34,7 +34,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(properties = {"storage.nodes=http://fake-node:8081", "storage.chunk-size-bytes=4"})
+@SpringBootTest(properties = {"storage.nodes=http://fake-node:8081", "storage.chunk-size-bytes=4",
+        "cluster.replication-factor=1"})
 @AutoConfigureMockMvc
 class FileFlowIT {
 
@@ -99,7 +100,7 @@ class FileFlowIT {
         mvc.perform(get("/api/files/" + id).header("Authorization", bearer(token)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.chunks.length()").value(expectedChunks))
-                .andExpect(jsonPath("$.chunks[0].node").value("http://fake-node:8081"));
+                .andExpect(jsonPath("$.chunks[0].nodes[0]").value("http://fake-node:8081"));
         mvc.perform(get("/api/profile").header("Authorization", bearer(token)))
                 .andExpect(jsonPath("$.usedBytes").value(CONTENT.length));
         mvc.perform(get("/api/nodes").header("Authorization", bearer(token)))
